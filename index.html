@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>sectext - メモ帳</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Inter Font -->
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            /* 背景を薄いベージュにしてメモ帳感を出す */
+            background-color: #f7f3e8; 
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        /* メッセージ表示エリアのカスタムスクロールバー（目立たないように） */
+        .message-box::-webkit-scrollbar {
+            width: 6px;
+        }
+        .message-box::-webkit-scrollbar-thumb {
+            background-color: #e0d7c7; /* 紙の色に合わせた薄い色 */
+            border-radius: 3px;
+        }
+        /* ノート用紙のような罫線 */
+        .notepad-line {
+            border-bottom: 1px dashed #d1c0b3; /* 薄い茶色の点線 */
+            padding-bottom: 4px;
+            margin-bottom: 6px;
+        }
+    </style>
+</head>
+<body class="p-4 sm:p-8">
+
+    <div id="loading-overlay" class="fixed inset-0 bg-gray-900 bg-opacity-75 flex items-center justify-center z-50 transition-opacity duration-300">
+        <div class="text-white text-xl flex items-center">
+            <svg class="animate-spin -ml-1 mr-3 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+            </svg>
+            認証とデータ準備中...
+        </div>
+    </div>
+
+    <!-- メモ帳/チャットコンテナ -->
+    <div class="w-full max-w-2xl bg-white shadow-xl rounded-lg p-6 sm:p-8 border-2 border-gray-300 flex flex-col h-[80vh] min-h-[500px]">
+        
+        <!-- タイトルエリア (メモ帳の表紙を装う) -->
+        <header class="text-center mb-6 border-b pb-4">
+            <h1 class="text-3xl font-semibold text-gray-800">Untitled Memo</h1>
+            
+            <!-- ユーザーIDとユーザー名表示エリア -->
+            <p id="user-id-display" class="text-sm text-gray-500 mt-1">ユーザーID: 匿名</p>
+            <div class="mt-2 flex justify-center items-center space-x-2">
+                <span id="current-username-display" class="text-base font-medium text-gray-700"></span>
+                <button id="edit-username-button" class="text-xs text-blue-600 hover:text-blue-800 transition duration-150 p-1 rounded-md hover:bg-blue-50">
+                    [編集]
+                </button>
+            </div>
+            
+            <!-- ユーザー名入力エリア (最初は隠す) -->
+            <div id="username-edit-area" class="hidden mt-4 p-4 border rounded-lg bg-gray-50 shadow-inner">
+                <p class="text-xs text-gray-500 mb-2 text-left">ユーザー名はメッセージ送信時に一緒に保存されます。</p>
+                <div class="flex space-x-2">
+                    <input type="text" id="username-input" placeholder="新しいユーザー名 (20文字まで)" maxlength="20" class="flex-grow p-2 border rounded-md text-sm focus:border-blue-500 focus:ring-0">
+                    <button id="save-username-button" class="bg-blue-500 text-white px-3 py-1 rounded-md text-sm hover:bg-blue-600 transition disabled:opacity-50">保存</button>
+                </div>
+                <p id="username-status" class="text-xs mt-2 text-center text-red-500"></p>
+            </div>
+        </header>
+
+        <!-- メッセージ表示エリア (メモの本文) -->
+        <div id="messages" class="flex-grow overflow-y-auto message-box pr-2 mb-4">
+            <!-- メッセージはJSによってここに動的に追加されます -->
+            <p class="text-gray-400 text-center py-4">--- ここから会話/メモの開始です ---</p>
+        </div>
+
+        <!-- メッセージ入力エリア (ペンで書き込む部分) -->
+        <div class="flex flex-col space-y-3">
+            <textarea 
+                id="message-input" 
+                rows="3" 
+                placeholder="何か書き込む..." 
+                class="w-full p-3 border-2 border-gray-300 rounded-md focus:border-blue-500 focus:ring-0 resize-none transition duration-150 shadow-inner text-gray-700 placeholder-gray-400"
+                style="font-family: monospace; background-color: #fcfcfc;"
+            ></textarea>
+            <button 
+                id="send-button" 
+                class="w-full bg-gray-700 text-white p-3 rounded-lg font-bold hover:bg-gray-600 transition duration-200 shadow-md active:shadow-sm disabled:opacity-50" 
+                disabled
+            >
+                保存/送信 (Enter)
+            </button>
+        </div>
+
+        <!-- エラーメッセージ表示エリア -->
+        <div id="error-message" class="mt-4 text-sm text-red-500 font-medium hidden text-center"></div>
+    </div>
+
+    <script type="module">
+        // Firebase SDKのインポート (Canvas環境の要件に合わせます)
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        // doc, getDoc, setDoc を追加
+        import { getFirestore, collection, query, onSnapshot, addDoc, serverTimestamp, doc, getDoc, setDoc, setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // グローバル変数からの設定取得
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        let db, auth, userId = null;
+        let currentUsername = null; // ユーザー名を保持する新しい変数
+
+        const messagesEl = document.getElementById('messages');
+        const inputEl = document.getElementById('message-input');
+        const sendButton = document.getElementById('send-button');
+        const userIdDisplay = document.getElementById('user-id-display');
+        const loadingOverlay = document.getElementById('loading-overlay');
+        const errorMessageEl = document.getElementById('error-message');
+        
+        // ユーザー名関連の要素
+        const currentUsernameDisplay = document.getElementById('current-username-display');
+        const editUsernameButton = document.getElementById('edit-username-button');
+        const usernameEditArea = document.getElementById('username-edit-area');
+        const usernameInput = document.getElementById('username-input');
+        const saveUsernameButton = document.getElementById('save-username-button');
+        const usernameStatus = document.getElementById('username-status');
+
+        // ----------------------------------------------------
+        // ユーティリティ
+        // ----------------------------------------------------
+
+        function showErrorMessage(message) {
+            errorMessageEl.textContent = message;
+            errorMessageEl.classList.remove('hidden');
+        }
+
+        function scrollToBottom() {
+            messagesEl.scrollTop = messagesEl.scrollHeight;
+        }
+
+        function updateUI(isReady) {
+            sendButton.disabled = !isReady;
+            inputEl.disabled = !isReady;
+            editUsernameButton.disabled = !isReady;
+            if (isReady) {
+                loadingOverlay.classList.add('opacity-0', 'invisible');
+            }
+        }
+
+        // ユーザープロフィール文書への参照を取得
+        function getUserProfileRef(uid) {
+            // プライベートなコレクションパスを使用
+            return doc(db, `/artifacts/${appId}/users/${uid}/settings/profile`);
+        }
+
+        // ----------------------------------------------------
+        // ユーザー名管理
+        // ----------------------------------------------------
+        
+        // ユーザー名表示を更新する
+        function updateUsernameDisplay() {
+            if (currentUsername) {
+                currentUsernameDisplay.textContent = `現在の名前: ${currentUsername}`;
+                usernameInput.value = currentUsername;
+            } else {
+                // デフォルトの匿名表示名を設定
+                const defaultName = `匿名ユーザー (${userId ? userId.substring(0, 4) : '....'}...)`;
+                currentUsername = defaultName;
+                currentUsernameDisplay.textContent = `現在の名前: ${defaultName}`;
+                usernameInput.value = '';
+            }
+        }
+
+        // ユーザー名をFirestoreから読み込む
+        async function loadUsername(uid) {
+            try {
+                const docRef = getUserProfileRef(uid);
+                const docSnap = await getDoc(docRef);
+
+                if (docSnap.exists() && docSnap.data().username) {
+                    currentUsername = docSnap.data().username;
+                } else {
+                    // 名前が設定されていない場合はデフォルト名を設定
+                    currentUsername = null; 
+                }
+                updateUsernameDisplay();
+
+            } catch (error) {
+                console.error("ユーザー名の読み込み中にエラーが発生しました:", error);
+                usernameStatus.textContent = "名前の読み込みに失敗しました。";
+            }
+        }
+
+        // ユーザー名をFirestoreに保存する
+        async function saveUsername() {
+            const newName = usernameInput.value.trim();
+            if (!newName) {
+                usernameStatus.textContent = "ユーザー名を入力してください。";
+                return;
+            }
+            if (newName.length > 20) {
+                 usernameStatus.textContent = "20文字以内で入力してください。";
+                return;
+            }
+
+            saveUsernameButton.disabled = true;
+            usernameStatus.textContent = "保存中...";
+
+            try {
+                const docRef = getUserProfileRef(userId);
+                await setDoc(docRef, { username: newName }, { merge: true });
+                currentUsername = newName;
+                updateUsernameDisplay();
+                usernameStatus.textContent = "ユーザー名が保存されました！";
+                
+                // 3秒後にメッセージをクリアし、入力エリアを非表示にする
+                setTimeout(() => {
+                    usernameStatus.textContent = "";
+                    usernameEditArea.classList.add('hidden');
+                }, 3000);
+
+            } catch (error) {
+                console.error("ユーザー名の保存中にエラーが発生しました:", error);
+                usernameStatus.textContent = `保存エラー: ${error.message}`;
+            } finally {
+                saveUsernameButton.disabled = false;
+            }
+        }
+
+
+        // ----------------------------------------------------
+        // 1. Firebase初期化と認証
+        // ----------------------------------------------------
+        async function initializeFirebase() {
+            if (!firebaseConfig) {
+                showErrorMessage("Firebase設定がありません。アプリを初期化できません。");
+                return;
+            }
+
+            try {
+                // デバッグレベルのログを有効化
+                setLogLevel('error');
+                
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app); // ★修正点: Firebase App初期化後にAuthインスタンスを取得
+
+                // 認証ロジック
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+                
+                // ★修正点: 認証処理が完了した後でリスナーを設定
+                setupAuthListener(); 
+
+            } catch (error) {
+                console.error("Firebase初期化または認証エラー:", error);
+                showErrorMessage(`初期化エラー: ${error.message}`);
+                // 認証が失敗した場合でもUIを更新しない（ローディング状態を維持）
+            }
+        }
+        
+        // ----------------------------------------------------
+        // 2. 認証状態の監視を独立した関数に切り出し
+        // ----------------------------------------------------
+        function setupAuthListener() {
+            if (!auth) return; // authが初期化されていない場合は何もしない
+
+            onAuthStateChanged(auth, (user) => {
+                if (user) {
+                    // 認証成功
+                    userId = user.uid;
+                    userIdDisplay.textContent = `ユーザーID: ${userId}`;
+                    
+                    // ユーザー名をロードしてからリスナーを設定
+                    loadUsername(userId).then(() => {
+                        setupRealtimeListener(); // 認証後にリスナーを設定
+                        updateUI(true); // UIを有効化
+                    });
+                } else {
+                    // 認証待機または失敗
+                    userId = null;
+                    userIdDisplay.textContent = `ユーザーID: (未認証)`;
+                    updateUI(false);
+                }
+            });
+        }
+
+
+        // ----------------------------------------------------
+        // 3. データ監視と表示 (機能変更なし)
+        // ----------------------------------------------------
+        function setupRealtimeListener() {
+            if (!db || !userId) return;
+
+            // 公開データのコレクションパス
+            const collectionPath = `/artifacts/${appId}/public/data/messages`;
+            const messagesCollection = collection(db, collectionPath);
+            
+            const q = query(messagesCollection); 
+
+            onSnapshot(q, (snapshot) => {
+                const messages = [];
+                snapshot.forEach(doc => {
+                    messages.push({ id: doc.id, ...doc.data() });
+                });
+                
+                // データをメモリでソート (orderByの制限を回避するため)
+                messages.sort((a, b) => (a.timestamp?.toMillis() || 0) - (b.timestamp?.toMillis() || 0));
+
+                renderMessages(messages);
+                scrollToBottom();
+            }, (error) => {
+                console.error("メッセージの取得中にエラーが発生しました:", error);
+                showErrorMessage("メッセージのロード中にエラーが発生しました。");
+            });
+        }
+
+        // メッセージをHTMLにレンダリングする
+        function renderMessages(messages) {
+            messagesEl.innerHTML = ''; // 一旦クリア
+            
+            messages.forEach(message => {
+                const isOwn = message.userId === userId;
+                
+                // タイムスタンプのフォーマット
+                const time = message.timestamp ? 
+                    new Date(message.timestamp.toMillis()).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) : 
+                    '送信中...';
+                
+                // メモ帳の行のようなシンプルなデザイン
+                const messageHtml = `
+                    <div class="notepad-line ${isOwn ? 'text-right' : 'text-left'}">
+                        <span class="text-xs text-gray-500 mr-2">${time}</span>
+                        <!-- currentUsernameを使用 -->
+                        <span class="text-sm font-semibold ${isOwn ? 'text-gray-800' : 'text-blue-700'}">${message.username}</span>
+                        <p class="text-gray-900 text-base mt-0.5 whitespace-pre-wrap" style="font-family: monospace;">${message.text}</p>
+                    </div>
+                `;
+                messagesEl.insertAdjacentHTML('beforeend', messageHtml);
+            });
+        }
+        
+        // ----------------------------------------------------
+        // 4. メッセージ送信 (機能変更なし)
+        // ----------------------------------------------------
+        async function sendMessage() {
+            const text = inputEl.value.trim();
+            if (!text || !db || !userId) return;
+
+            inputEl.value = ''; // 入力フィールドをクリア
+            sendButton.disabled = true; // 連投防止
+
+            try {
+                const collectionPath = `/artifacts/${appId}/public/data/messages`;
+                
+                // ユーザー名を currentUsername から取得
+                const messageData = {
+                    text: text,
+                    userId: userId,
+                    username: currentUsername, // ここでカスタムユーザー名を使用
+                    timestamp: serverTimestamp() // Firestore側でタイムスタンプを生成
+                };
+
+                await addDoc(collection(db, collectionPath), messageData);
+            } catch (error) {
+                console.error("メッセージの送信中にエラーが発生しました:", error);
+                showErrorMessage(`送信エラー: ${error.message}`);
+            } finally {
+                sendButton.disabled = false;
+                inputEl.focus();
+            }
+        }
+        
+        // ----------------------------------------------------
+        // 5. イベントリスナーと初期処理 (機能変更なし)
+        // ----------------------------------------------------
+
+        // Enterキーでの送信
+        inputEl.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault(); // 改行を防ぐ
+                sendMessage();
+            }
+        });
+
+        // 送信ボタンクリック
+        sendButton.addEventListener('click', sendMessage);
+
+        // ユーザー名編集ボタンクリック
+        editUsernameButton.addEventListener('click', () => {
+            usernameEditArea.classList.toggle('hidden');
+            if (!usernameEditArea.classList.contains('hidden')) {
+                usernameInput.focus();
+                // 既存のユーザー名がデフォルトでない場合は入力フィールドにセット
+                if (currentUsername && !currentUsername.includes('匿名ユーザー')) {
+                     usernameInput.value = currentUsername;
+                }
+            }
+        });
+        
+        // ユーザー名保存ボタンクリック
+        saveUsernameButton.addEventListener('click', saveUsername);
+        
+        // ユーザー名入力欄でEnterキーが押されたら保存
+        usernameInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault(); 
+                saveUsername();
+            }
+        });
+
+        // アプリの開始
+        window.onload = initializeFirebase;
+        
+        // ★削除点: グローバルスコープにあった onAuthStateChanged の呼び出しを削除
+
+    </script>
+
+</body>
+</html>
